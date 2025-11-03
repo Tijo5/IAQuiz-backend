@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.build/
+dist/
+.eggs/
+*.egg-info/
+
+# Virtual envs
+.venv/
+venv/
+env/
+
+# Jupyter / cache
+.ipynb_checkpoints/
+.pytype/
+.mypy_cache/
+.cache/
+
+# Logs
+*.log
+
+# Secrets & env
+.env
+.env.*
+!.env.example
+
+# Streamlit
+.streamlit/secrets.toml
+.streamlit/
