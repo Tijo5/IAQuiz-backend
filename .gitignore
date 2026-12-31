@@ -31,3 +31,7 @@ env/
 # Streamlit
 .streamlit/secrets.toml
 .streamlit/
+.env
+.venv/
+__pycache__/
+.streamlit/secrets.toml

@@ -1,51 +1,76 @@
+# pages/4_EditQuestion.py
+import html
 import streamlit as st
 from utils.supabase_client import get_supabase
 
-st.set_page_config(page_title="Edit Question", layout="centered")
+from utils.auth import require_admin_password
 
+
+st.set_page_config(page_title="Edit Question", layout="centered")
+require_admin_password()
 sb = get_supabase()
+
+LANG_OPTIONS = ["en", "fr", "ar"]
+LETTERS_EN = ["A", "B", "C", "D", "E"]
+LETTERS_AR = ["أ", "ب", "ج", "د", "هـ"]
 
 quiz_id = st.session_state.get("edit_quiz_id")
 ord_n = st.session_state.get("edit_ord")
 
 if not quiz_id or not ord_n:
     st.error("No question selected. Go back to Questions page.")
+    if st.button("⬅ Back to Questions"):
+        st.switch_page("pages/3_Questions.py")
     st.stop()
 
-def load_question(quiz_id: str, ord_n: int):
-    r = sb.table("questions").select("*").eq("quiz_id", quiz_id).eq("ord", ord_n).execute()
+ord_n = int(ord_n)
+
+def load_question(qid: str, order_num: int):
+    r = (
+        sb.table("questions")
+        .select("*")
+        .eq("quiz_id", qid)
+        .eq("ord", order_num)
+        .limit(1)
+        .execute()
+    )
     rows = r.data or []
     return rows[0] if rows else None
 
-def upsert_question(payload: dict):
-    existing = sb.table("questions").select("id").eq("quiz_id", payload["quiz_id"]).eq("ord", payload["ord"]).execute().data
-    if existing:
-        qid = existing[0]["id"]
-        return sb.table("questions").update(payload).eq("id", qid).execute()
-    else:
-        return sb.table("questions").insert(payload).execute()
+def save_question(existing_id: str | None, payload: dict):
+    if existing_id:
+        return sb.table("questions").update(payload).eq("id", existing_id).execute()
+    return sb.table("questions").insert(payload).execute()
 
 q = load_question(quiz_id, ord_n)
+existing_id = q.get("id") if q else None
+
 if not q:
-    # scaffold if someone opened editor before creating the slot
     q = {
         "text": f"Question {ord_n}",
-        "choice_a": "A", "choice_b": "B", "choice_c": "C", "choice_d": "D", "choice_e": "E",
-        "correct_index": 0, "time_limit_seconds": 15, "lang": "en"
+        "choice_a": "A",
+        "choice_b": "B",
+        "choice_c": "C",
+        "choice_d": "D",
+        "choice_e": "E",
+        "correct_index": 0,
+        "time_limit_seconds": 15,
+        "lang": "fr",
     }
 
 st.header(f"Edit Question {ord_n}")
+st.caption(f"Quiz ID: `{quiz_id}`" + (f" · Question ID: `{existing_id}`" if existing_id else " · New question"))
 
-# --- Language selector (persist in payload) ---
-lang_current = q.get("lang") or "en"
-lang = st.selectbox("Language", ["en", "fr", "ar"], index=["en","fr","ar"].index(lang_current))
+# --- Language selector ---
+raw_lang = (q.get("lang") or "fr").strip().lower()
+lang_index = LANG_OPTIONS.index(raw_lang) if raw_lang in LANG_OPTIONS else 1
+lang = st.selectbox("Language", LANG_OPTIONS, index=lang_index, key=f"lang_{quiz_id}_{ord_n}")
 
 # --- Optional RTL styling for Arabic typing ---
 if lang == "ar":
     st.markdown(
         """
         <style>
-        /* Make labels + inputs right-to-left only on this page when lang == ar */
         [data-testid="stAppViewContainer"] textarea,
         [data-testid="stAppViewContainer"] input[type="text"] {
             direction: rtl;
@@ -60,41 +85,48 @@ if lang == "ar":
         }
         </style>
         """,
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
 
 # ---- FORM ----
-with st.form("qform", clear_on_submit=False):
-    text = st.text_area("Question text", value=q["text"], height=140)
+with st.form(f"qform_{quiz_id}_{ord_n}", clear_on_submit=False):
+    text = st.text_area("Question text", value=q.get("text") or "", height=140)
 
     c1, c2 = st.columns(2)
     with c1:
-        a = st.text_input("Choice A", value=q["choice_a"])
-        b = st.text_input("Choice B", value=q["choice_b"])
-        c = st.text_input("Choice C", value=q["choice_c"])
+        a = st.text_input("Choice A", value=q.get("choice_a") or "")
+        b = st.text_input("Choice B", value=q.get("choice_b") or "")
+        c = st.text_input("Choice C", value=q.get("choice_c") or "")
     with c2:
-        d = st.text_input("Choice D", value=q["choice_d"])
-        e = st.text_input("Choice E", value=q["choice_e"])
+        d = st.text_input("Choice D", value=q.get("choice_d") or "")
+        e = st.text_input("Choice E", value=q.get("choice_e") or "")
+
+    raw_correct = int(q.get("correct_index") or 0)
+    raw_correct = raw_correct if 0 <= raw_correct <= 4 else 0
 
     correct = st.radio(
         "Correct option",
-        options=[0,1,2,3,4],
-        format_func=lambda i: ["A","B","C","D","E"][i],
-        index=int(q["correct_index"]),
-        horizontal=False
+        options=[0, 1, 2, 3, 4],
+        format_func=lambda i: LETTERS_AR[i] if lang == "ar" else LETTERS_EN[i],
+        index=raw_correct,
+        horizontal=True,
     )
 
-    timer = st.number_input("Time limit (seconds)", value=int(q["time_limit_seconds"]), min_value=1, step=1)
+    timer = st.number_input(
+        "Time limit (seconds)",
+        value=max(1, int(q.get("time_limit_seconds") or 15)),
+        min_value=1,
+        step=1,
+    )
 
-    saved = st.form_submit_button("Save")
+    saved = st.form_submit_button("Save", type="primary")
     if saved:
-        # Basic guard
         if not all([text.strip(), a.strip(), b.strip(), c.strip(), d.strip(), e.strip()]):
             st.error("All fields are required.")
         else:
             payload = {
                 "quiz_id": quiz_id,
-                "lang": lang,  # <- SAVE selected language
+                "lang": lang,
                 "text": text.strip(),
                 "choice_a": a.strip(),
                 "choice_b": b.strip(),
@@ -103,29 +135,33 @@ with st.form("qform", clear_on_submit=False):
                 "choice_e": e.strip(),
                 "correct_index": int(correct),
                 "time_limit_seconds": int(timer),
-                "ord": int(ord_n)
+                "ord": ord_n,
             }
-            upsert_question(payload)
-            st.success("Saved")
+            try:
+                res = save_question(existing_id, payload)
+                if not existing_id and res.data:
+                    st.cache_data.clear()
+                st.success("Saved!")
+            except Exception as exc:
+                st.error(f"Save failed: {exc}")
 
-# ---- Live preview (respects RTL) ----
+# ---- Live preview (respects RTL & escapes HTML) ----
 st.divider()
 st.subheader("Preview")
 if lang == "ar":
-    # Force RTL in preview block only
     st.markdown(
         f"""
-        <div dir="rtl" style="text-align:right; font-size:1.05rem">
-            <b>سؤال:</b> {st.session_state.get('qform-Question text', text) if 'qform-Question text' in st.session_state else text}<br/>
-            <b>أ)</b> {a}<br/>
-            <b>ب)</b> {b}<br/>
-            <b>ج)</b> {c}<br/>
-            <b>د)</b> {d}<br/>
-            <b>هـ)</b> {e}<br/>
-            <small>الجواب الصحيح: {['أ','ب','ج','د','هـ'][correct]}</small>
+        <div dir="rtl" style="text-align:right; font-size:1.05rem; line-height:1.8;">
+            <b>سؤال:</b> {html.escape(text)}<br/>
+            <b>أ)</b> {html.escape(a)}<br/>
+            <b>ب)</b> {html.escape(b)}<br/>
+            <b>ج)</b> {html.escape(c)}<br/>
+            <b>د)</b> {html.escape(d)}<br/>
+            <b>هـ)</b> {html.escape(e)}<br/>
+            <small>الجواب الصحيح: {LETTERS_AR[correct]} · {int(timer)}s</small>
         </div>
         """,
-        unsafe_allow_html=True
+        unsafe_allow_html=True,
     )
 else:
     st.write(f"**Q:** {text}")
@@ -134,14 +170,22 @@ else:
     st.write(f"- C) {c}")
     st.write(f"- D) {d}")
     st.write(f"- E) {e}")
-    st.caption(f"Correct: {['A','B','C','D','E'][correct]}  ·  lang={lang}  ·  {int(timer)}s")
+    st.caption(f"Correct: {LETTERS_EN[correct]} · lang={lang} · {int(timer)}s")
 
-# ---- NAV (outside the form!) ----
+# ---- NAV (outside the form) ----
 st.divider()
-col1, col2 = st.columns([1,1])
-with col1:
-    if st.button("⬅ Back to Questions"):
+n1, n2, n3, n4 = st.columns([1.2, 1, 1, 1])
+with n1:
+    if st.button("⬅ Back to Questions", use_container_width=True):
         st.switch_page("pages/3_Questions.py")
-with col2:
-    if st.button("🔄 Refresh"):
+with n2:
+    if st.button("◀ Prev Q", disabled=(ord_n <= 1), use_container_width=True):
+        st.session_state["edit_ord"] = ord_n - 1
+        st.rerun()
+with n3:
+    if st.button("Next Q ▶", disabled=(ord_n >= 10), use_container_width=True):
+        st.session_state["edit_ord"] = ord_n + 1
+        st.rerun()
+with n4:
+    if st.button("🔄 Refresh", use_container_width=True):
         st.rerun()
